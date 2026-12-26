@@ -132,6 +132,9 @@ func NewDockerService(
 	client := config.NewDockerClientFromConfig(clientConfig)
 
 	c := libdocker.NewInstrumentedInterface(client)
+	if source, ok := client.(libdocker.EventSource); ok {
+		c = libdocker.NewCachingInterface(context.Background(), c, source)
+	}
 
 	checkpointManager, err := store.NewCheckpointManager(
 		filepath.Join(criDockerdRootDir, sandboxCheckpointDir),

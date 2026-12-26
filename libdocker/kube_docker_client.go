@@ -32,6 +32,7 @@ import (
 	dockertypes "github.com/docker/docker/api/types"
 	dockerbackend "github.com/docker/docker/api/types/backend"
 	dockercontainer "github.com/docker/docker/api/types/container"
+	dockerevents "github.com/docker/docker/api/types/events"
 	dockerimagetypes "github.com/docker/docker/api/types/image"
 	dockerregistry "github.com/docker/docker/api/types/registry"
 	dockersystem "github.com/docker/docker/api/types/system"
@@ -55,6 +56,8 @@ type kubeDockerClient struct {
 
 // Make sure that kubeDockerClient implemented the DockerClientInterface.
 var _ DockerClientInterface = &kubeDockerClient{}
+
+var _ EventSource = &kubeDockerClient{}
 
 // There are 2 kinds of docker operations categorized by running time:
 // * Long running operation: The long running operation could run for arbitrary long time, and the running time
@@ -97,6 +100,14 @@ func newKubeDockerClient(
 	dockerClient.NegotiateAPIVersion(ctx)
 
 	return k
+}
+
+// Events streams docker events until ctx is done. It is long running, so no timeout applies.
+func (d *kubeDockerClient) Events(
+	ctx context.Context,
+	options dockerevents.ListOptions,
+) (<-chan dockerevents.Message, <-chan error) {
+	return d.client.Events(ctx, options)
 }
 
 func (d *kubeDockerClient) ListContainers(
