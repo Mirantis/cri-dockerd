@@ -93,14 +93,26 @@ type DockerClientInterface interface {
 // Get a *dockerapi.Client, either using the endpoint passed in, or using
 // DOCKER_HOST, DOCKER_TLS_VERIFY, and DOCKER_CERT path per their spec
 func getDockerClient(dockerEndpoint string) (*dockerapi.Client, error) {
+	return getDockerClientWithVersion(dockerEndpoint, "")
+}
+
+// getDockerClientWithVersion is getDockerClient, pinned to a specific API
+// version. An empty version leaves the client at its default, which is then
+// negotiated down to what the daemon supports.
+func getDockerClientWithVersion(
+	dockerEndpoint, apiVersion string,
+) (*dockerapi.Client, error) {
 	if len(dockerEndpoint) > 0 {
 		logrus.Infof("Connecting to docker on the Endpoint %s", dockerEndpoint)
 		return dockerapi.NewClientWithOpts(
 			dockerapi.WithHost(dockerEndpoint),
-			dockerapi.WithVersion(""),
+			dockerapi.WithVersion(apiVersion),
 		)
 	}
-	return dockerapi.NewClientWithOpts(dockerapi.FromEnv)
+	return dockerapi.NewClientWithOpts(
+		dockerapi.FromEnv,
+		dockerapi.WithVersion(apiVersion),
+	)
 }
 
 // ConnectToDockerOrDie creates docker client connecting to docker daemon.
@@ -120,5 +132,5 @@ func ConnectToDockerOrDie(
 
 	}
 	logrus.Infof("Start docker client with request timeout %s", requestTimeout)
-	return newKubeDockerClient(client, requestTimeout, imagePullProgressDeadline)
+	return newKubeDockerClient(client, dockerEndpoint, requestTimeout, imagePullProgressDeadline)
 }

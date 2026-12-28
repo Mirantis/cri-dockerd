@@ -30,6 +30,7 @@ import (
 
 	dockerref "github.com/distribution/reference"
 	dockertypes "github.com/docker/docker/api/types"
+	dockermount "github.com/docker/docker/api/types/mount"
 	godigest "github.com/opencontainers/go-digest"
 	"github.com/sirupsen/logrus"
 )
@@ -217,6 +218,11 @@ func GenerateMountBindings(mounts []*v1.Mount, terminationMessagePath string) []
 	}
 	result := make([]string, 0, len(mounts))
 	for _, m := range mounts {
+		if m.GetImage().GetImage() != "" {
+			// Image-backed volumes have no host path and cannot be expressed as
+			// a bind. They are handled by GenerateImageMounts.
+			continue
+		}
 		hostPath, containerPath := m.HostPath, m.ContainerPath
 		if runtime.GOOS == "windows" {
 			if isSingleFileMount(hostPath, containerPath, terminationMessagePath) {
@@ -272,6 +278,66 @@ func GenerateMountBindings(mounts []*v1.Mount, terminationMessagePath string) []
 		result = append(result, bind)
 	}
 	return result
+}
+
+// MountTypeImage is docker's mount type for mounting an image as a volume,
+// added in docker v28 (API v1.48). It is spelled out here because the docker
+// client library vendored by cri-dockerd predates mount.TypeImage.
+const MountTypeImage = dockermount.Type("image")
+
+// ImageMountAPIVersion is the docker API version that added support for
+// mounting images as volumes.
+const ImageMountAPIVersion = "1.48"
+
+// GenerateImageMounts converts the image-backed mounts of the mount list into
+// docker mounts. Image volumes carry no host path, so they are mounted with
+// docker's "image" mount type rather than as a bind.
+//
+// The image is pulled by the kubelet before the container is created, so it is
+// expected to already be present on the node.
+func GenerateImageMounts(mounts []*v1.Mount) ([]dockermount.Mount, error) {
+	var result []dockermount.Mount
+	for _, m := range mounts {
+		image := m.GetImage().GetImage()
+		if image == "" {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			return nil, fmt.Errorf(
+				"unable to mount image %q at %q: image volumes are not supported on Windows",
+				image,
+				m.ContainerPath,
+			)
+		}
+		if m.ImageSubPath != "" {
+			// Subpaths are passed to docker through mount.ImageOptions, which
+			// the vendored client does not have. Fail rather than silently
+			// mounting the whole image.
+			return nil, fmt.Errorf(
+				"unable to mount image %q at %q: image volume subpaths are not supported",
+				image,
+				m.ContainerPath,
+			)
+		}
+		result = append(result, dockermount.Mount{
+			Type:     MountTypeImage,
+			Source:   image,
+			Target:   m.ContainerPath,
+			ReadOnly: m.Readonly,
+		})
+	}
+	return result, nil
+}
+
+// HasImageMounts reports whether any of the given docker mounts is an image
+// volume, and therefore needs an API version that supports them.
+func HasImageMounts(mounts []dockermount.Mount) bool {
+	for _, m := range mounts {
+		if m.Type == MountTypeImage {
+			return true
+		}
+	}
+	return false
 }
 
 func isSingleFileMount(hostPath string, containerPath string, terminationMessagePath string) bool {

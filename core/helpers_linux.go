@@ -154,3 +154,36 @@ func (ds *dockerService) performPlatformSpecificContainerCleanupAndLogErrors(
 
 	return errors
 }
+
+// toRuntimeAPIContainerResources converts the resources applied to a container
+// by the docker daemon back into the CRI representation. The kubelet relies on
+// these values to observe the resources a running container was actually
+// created or resized with. This is the inverse of the mapping done in
+// updateCreateConfig.
+func toRuntimeAPIContainerResources(
+	hostConfig *dockercontainer.HostConfig,
+) *runtimeapi.ContainerResources {
+	if hostConfig == nil {
+		return nil
+	}
+	// Docker reports no resource constraints at all for containers that were
+	// not created with any, in which case there is nothing to report. The
+	// kubelet always sets at least CPU shares, so this only skips containers
+	// created outside of it.
+	if hostConfig.CPUPeriod == 0 && hostConfig.CPUQuota == 0 && hostConfig.CPUShares == 0 &&
+		hostConfig.Memory == 0 && hostConfig.OomScoreAdj == 0 &&
+		hostConfig.CpusetCpus == "" && hostConfig.CpusetMems == "" {
+		return nil
+	}
+	return &runtimeapi.ContainerResources{
+		Linux: &runtimeapi.LinuxContainerResources{
+			CpuPeriod:          hostConfig.CPUPeriod,
+			CpuQuota:           hostConfig.CPUQuota,
+			CpuShares:          hostConfig.CPUShares,
+			MemoryLimitInBytes: hostConfig.Memory,
+			OomScoreAdj:        int64(hostConfig.OomScoreAdj),
+			CpusetCpus:         hostConfig.CpusetCpus,
+			CpusetMems:         hostConfig.CpusetMems,
+		},
+	}
+}

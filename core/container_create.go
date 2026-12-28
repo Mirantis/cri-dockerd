@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	"github.com/Mirantis/cri-dockerd/libdocker"
+	"github.com/blang/semver"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/strslice"
 	v1 "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -64,6 +65,20 @@ func (ds *dockerService) CreateContainer(
 	}
 	containerName := makeContainerName(sandboxConfig, config)
 	terminationMessagePath, _ := config.Annotations["io.kubernetes.container.terminationMessagePath"]
+	imageMounts, err := libdocker.GenerateImageMounts(config.GetMounts())
+	if err != nil {
+		return nil, err
+	}
+	if len(imageMounts) > 0 {
+		minVersion := semver.MustParse(libdocker.ImageMountAPIVersion + ".0")
+		if apiVersion.LT(minVersion) {
+			return nil, fmt.Errorf(
+				"image volumes require docker API version %s or newer, but the daemon only supports %s",
+				libdocker.ImageMountAPIVersion,
+				apiVersion,
+			)
+		}
+	}
 	createConfig := libdocker.ContainerCreateConfig{
 		Name: containerName,
 		Config: &container.Config{
@@ -84,7 +99,8 @@ func (ds *dockerService) CreateContainer(
 			},
 		},
 		HostConfig: &container.HostConfig{
-			Binds: libdocker.GenerateMountBindings(config.GetMounts(), terminationMessagePath),
+			Binds:  libdocker.GenerateMountBindings(config.GetMounts(), terminationMessagePath),
+			Mounts: imageMounts,
 			RestartPolicy: container.RestartPolicy{
 				Name: "no",
 			},

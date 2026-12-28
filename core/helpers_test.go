@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	dockermount "github.com/docker/docker/api/types/mount"
 	"sync"
 	"testing"
 
@@ -326,6 +327,12 @@ func TestGenerateMountBindings(t *testing.T) {
 			SelinuxRelabel: true,
 			Propagation:    runtimeapi.MountPropagation_PROPAGATION_BIDIRECTIONAL,
 		},
+		// Image volume: no host path, must not be turned into a bind
+		{
+			ContainerPath: "/var/lib/mysql/9",
+			Readonly:      true,
+			Image:         &runtimeapi.ImageSpec{Image: "registry.k8s.io/pause:3.10"},
+		},
 	}
 	expectedResult := []string{
 		"/mnt/1:/var/lib/mysql/1",
@@ -340,6 +347,50 @@ func TestGenerateMountBindings(t *testing.T) {
 	result := libdocker.GenerateMountBindings(mounts, "")
 
 	assert.Equal(t, expectedResult, result)
+}
+
+func TestGenerateImageMounts(t *testing.T) {
+	mounts := []*runtimeapi.Mount{
+		// A plain bind mount, which is not an image mount.
+		{
+			HostPath:      "/mnt/1",
+			ContainerPath: "/var/lib/mysql/1",
+		},
+		{
+			ContainerPath: "/volume",
+			Readonly:      true,
+			Image:         &runtimeapi.ImageSpec{Image: "registry.k8s.io/e2e-test-images/kitten:1.8"},
+		},
+	}
+	expectedResult := []dockermount.Mount{
+		{
+			Type:     libdocker.MountTypeImage,
+			Source:   "registry.k8s.io/e2e-test-images/kitten:1.8",
+			Target:   "/volume",
+			ReadOnly: true,
+		},
+	}
+
+	result, err := libdocker.GenerateImageMounts(mounts)
+	require.NoError(t, err)
+	assert.Equal(t, expectedResult, result)
+	assert.True(t, libdocker.HasImageMounts(result))
+
+	// Mount lists without image volumes produce no docker mounts at all.
+	result, err = libdocker.GenerateImageMounts(mounts[:1])
+	require.NoError(t, err)
+	assert.Empty(t, result)
+	assert.False(t, libdocker.HasImageMounts(result))
+
+	// Subpaths cannot be expressed with the vendored docker client, so they
+	// must fail rather than mount the whole image.
+	_, err = libdocker.GenerateImageMounts([]*runtimeapi.Mount{{
+		ContainerPath: "/sub",
+		Readonly:      true,
+		Image:         &runtimeapi.ImageSpec{Image: "registry.k8s.io/e2e-test-images/kitten:1.8"},
+		ImageSubPath:  "dir",
+	}})
+	require.Error(t, err)
 }
 
 func TestLimitedWriter(t *testing.T) {

@@ -398,3 +398,32 @@ func (ds *dockerService) performPlatformSpecificContainerCleanupAndLogErrors(
 
 	return errors
 }
+
+// toRuntimeAPIContainerResources converts the resources applied to a container
+// by the docker daemon back into the CRI representation. The kubelet relies on
+// these values to observe the resources a running container was actually
+// created or resized with. This is the inverse of the mapping done in
+// updateCreateConfig.
+func toRuntimeAPIContainerResources(
+	hostConfig *dockercontainer.HostConfig,
+) *runtimeapi.ContainerResources {
+	if hostConfig == nil {
+		return nil
+	}
+	// Docker reports no resource constraints at all for containers that were
+	// not created with any, in which case there is nothing to report.
+	if hostConfig.CPUShares == 0 && hostConfig.CPUCount == 0 &&
+		hostConfig.Memory == 0 && hostConfig.NanoCPUs == 0 {
+		return nil
+	}
+	resources := &runtimeapi.WindowsContainerResources{
+		CpuShares:          hostConfig.CPUShares,
+		CpuCount:           hostConfig.CPUCount,
+		MemoryLimitInBytes: hostConfig.Memory,
+	}
+	// Invert the CpuMaximum -> NanoCPUs conversion done in updateCreateConfig.
+	if divisor := int64(runtime.NumCPU()) * (1e9 / 10000); hostConfig.NanoCPUs > 0 && divisor > 0 {
+		resources.CpuMaximum = hostConfig.NanoCPUs / divisor
+	}
+	return &runtimeapi.ContainerResources{Windows: resources}
+}

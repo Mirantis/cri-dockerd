@@ -148,6 +148,7 @@ func (ds *dockerService) ContainerStatus(
 		Labels:      labels,
 		Annotations: annotations,
 		LogPath:     r.Config.Labels[containerLogPathLabelKey],
+		Resources:   toRuntimeAPIContainerResources(r.HostConfig),
 	}
 	res := v1.ContainerStatusResponse{Status: status}
 	if req.GetVerbose() {
