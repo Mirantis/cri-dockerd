@@ -74,12 +74,8 @@ func toRuntimeAPIMemoryUsage(
 	timestamp int64,
 ) *runtimeapi.MemoryUsage {
 	// The working set is the usage that cannot be reclaimed under pressure,
-	// i.e. everything but the inactive file cache. cgroup v1 reports it as
-	// total_inactive_file, cgroup v2 as inactive_file.
-	inactiveFile, ok := memoryStats.Stats["total_inactive_file"]
-	if !ok {
-		inactiveFile = memoryStats.Stats["inactive_file"]
-	}
+	// i.e. everything but the inactive file cache
+	inactiveFile, _ := firstStat(memoryStats.Stats, "total_inactive_file", "inactive_file")
 	workingSet := memoryStats.Usage
 	if workingSet > inactiveFile {
 		workingSet -= inactiveFile
@@ -94,23 +90,42 @@ func toRuntimeAPIMemoryUsage(
 	}
 
 	// Anonymous memory is called rss on cgroup v1 and anon on cgroup v2.
-	if rss, ok := memoryStats.Stats["rss"]; ok {
+	if rss, ok := firstStat(memoryStats.Stats, "total_rss", "rss", "anon"); ok {
 		usage.RssBytes = &runtimeapi.UInt64Value{Value: rss}
-	} else if anon, ok := memoryStats.Stats["anon"]; ok {
-		usage.RssBytes = &runtimeapi.UInt64Value{Value: anon}
 	}
 
-	// A container without a memory limit has no meaningful amount available.
-	if memoryStats.Limit > workingSet {
-		usage.AvailableBytes = &runtimeapi.UInt64Value{Value: memoryStats.Limit - workingSet}
+	// Docker reports no limit at all for a container that was not given one,
+	// and there is nothing meaningful to report as available for it. For a
+	// container that has a limit, the available amount is that limit minus the
+	// working set, which is zero once the limit has been exhausted.
+	if memoryStats.Limit > 0 {
+		var available uint64
+		if memoryStats.Limit > workingSet {
+			available = memoryStats.Limit - workingSet
+		}
+		usage.AvailableBytes = &runtimeapi.UInt64Value{Value: available}
 	}
 
-	if pageFaults, ok := memoryStats.Stats["pgfault"]; ok {
+	if pageFaults, ok := firstStat(memoryStats.Stats, "total_pgfault", "pgfault"); ok {
 		usage.PageFaults = &runtimeapi.UInt64Value{Value: pageFaults}
 	}
-	if majorPageFaults, ok := memoryStats.Stats["pgmajfault"]; ok {
+	if majorPageFaults, ok := firstStat(memoryStats.Stats, "total_pgmajfault", "pgmajfault"); ok {
 		usage.MajorPageFaults = &runtimeapi.UInt64Value{Value: majorPageFaults}
 	}
 
 	return usage
+}
+
+// firstStat returns the value of the first of keys that is present in stats.
+// cgroup v1 and v2 spell the same counter differently, and on cgroup v1 the
+// unprefixed counters cover the container's own cgroup only while the total
+// prefixed ones include its descendants. Containers that nest cgroups would
+// otherwise be under-reported, so the hierarchical name is always tried first.
+func firstStat(stats map[string]uint64, keys ...string) (uint64, bool) {
+	for _, key := range keys {
+		if value, ok := stats[key]; ok {
+			return value, true
+		}
+	}
+	return 0, false
 }

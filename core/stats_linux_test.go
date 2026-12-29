@@ -99,6 +99,44 @@ func TestToRuntimeAPIMemoryUsage(t *testing.T) {
 			AvailableBytes:  &runtimeapi.UInt64Value{Value: 200 << 20},
 		},
 	}, {
+		msg: "an exhausted limit reports zero available rather than nothing",
+		memoryStats: dockertypes.MemoryStats{
+			Usage: 200 << 20,
+			Limit: 200 << 20,
+			Stats: map[string]uint64{"inactive_file": 0, "anon": 200 << 20},
+		},
+		expected: &runtimeapi.MemoryUsage{
+			Timestamp:       timestamp,
+			UsageBytes:      &runtimeapi.UInt64Value{Value: 200 << 20},
+			WorkingSetBytes: &runtimeapi.UInt64Value{Value: 200 << 20},
+			AvailableBytes:  &runtimeapi.UInt64Value{Value: 0},
+			RssBytes:        &runtimeapi.UInt64Value{Value: 200 << 20},
+		},
+	}, {
+		msg: "cgroup v1 hierarchical counters win over the cgroup-local ones",
+		memoryStats: dockertypes.MemoryStats{
+			Usage: 100 << 20,
+			Limit: 200 << 20,
+			Stats: map[string]uint64{
+				"total_inactive_file": 30 << 20,
+				"rss":                 20 << 20,
+				"total_rss":           60 << 20,
+				"pgfault":             1024,
+				"total_pgfault":       4096,
+				"pgmajfault":          3,
+				"total_pgmajfault":    12,
+			},
+		},
+		expected: &runtimeapi.MemoryUsage{
+			Timestamp:       timestamp,
+			UsageBytes:      &runtimeapi.UInt64Value{Value: 100 << 20},
+			WorkingSetBytes: &runtimeapi.UInt64Value{Value: 70 << 20},
+			AvailableBytes:  &runtimeapi.UInt64Value{Value: 130 << 20},
+			RssBytes:        &runtimeapi.UInt64Value{Value: 60 << 20},
+			PageFaults:      &runtimeapi.UInt64Value{Value: 4096},
+			MajorPageFaults: &runtimeapi.UInt64Value{Value: 12},
+		},
+	}, {
 		msg:         "a runtime that reports nothing still reports a usage of zero",
 		memoryStats: dockertypes.MemoryStats{},
 		expected: &runtimeapi.MemoryUsage{

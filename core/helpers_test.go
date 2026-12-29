@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	dockermount "github.com/docker/docker/api/types/mount"
+	"runtime"
 	"sync"
 	"testing"
+
+	dockermount "github.com/docker/docker/api/types/mount"
 
 	"github.com/Mirantis/cri-dockerd/config"
 	"github.com/Mirantis/cri-dockerd/libdocker"
@@ -362,6 +364,20 @@ func TestGenerateImageMounts(t *testing.T) {
 			Image:         &runtimeapi.ImageSpec{Image: "registry.k8s.io/e2e-test-images/kitten:1.8"},
 		},
 	}
+
+	if runtime.GOOS == "windows" {
+		// Image volumes are not supported on Windows, so they must be rejected rather than silently dropped.
+		_, err := libdocker.GenerateImageMounts(mounts)
+		require.Error(t, err)
+
+		// Mount lists without image volumes are still converted normally.
+		result, err := libdocker.GenerateImageMounts(mounts[:1])
+		require.NoError(t, err)
+		assert.Empty(t, result)
+		assert.False(t, libdocker.HasImageMounts(result))
+		return
+	}
+
 	expectedResult := []dockermount.Mount{
 		{
 			Type:     libdocker.MountTypeImage,
