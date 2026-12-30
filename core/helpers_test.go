@@ -407,6 +407,15 @@ func TestGenerateImageMounts(t *testing.T) {
 		ImageSubPath:  "dir",
 	}})
 	require.Error(t, err)
+
+	// An image and a host path are mutually exclusive in the CRI contract, so
+	// a mount asking for both must fail rather than quietly drop one of them.
+	_, err = libdocker.GenerateImageMounts([]*runtimeapi.Mount{{
+		HostPath:      "/mnt/9",
+		ContainerPath: "/both",
+		Image:         &runtimeapi.ImageSpec{Image: "registry.k8s.io/e2e-test-images/kitten:1.8"},
+	}})
+	require.Error(t, err)
 }
 
 func TestLimitedWriter(t *testing.T) {

@@ -302,6 +302,17 @@ func GenerateImageMounts(mounts []*v1.Mount) ([]dockermount.Mount, error) {
 		if image == "" {
 			continue
 		}
+		if m.HostPath != "" {
+			// The CRI contract makes these two mutually exclusive. Silently
+			// preferring one source over the other would let an invalid
+			// request succeed while quietly ignoring what it asked for.
+			return nil, fmt.Errorf(
+				"unable to mount image %q at %q: a mount cannot request both an image and the host path %q",
+				image,
+				m.ContainerPath,
+				m.HostPath,
+			)
+		}
 		if runtime.GOOS == "windows" {
 			return nil, fmt.Errorf(
 				"unable to mount image %q at %q: image volumes are not supported on Windows",
