@@ -20,9 +20,15 @@ limitations under the License.
 package core
 
 import (
+	"bufio"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	dockertypes "github.com/docker/docker/api/types"
+	"github.com/sirupsen/logrus"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
 
@@ -48,7 +54,7 @@ func (ds *dockerService) getContainerStats(container *runtimeapi.Container) (*ru
 				Value: dockerStats.CPUStats.CPUUsage.TotalUsage,
 			},
 		},
-		Memory: toRuntimeAPIMemoryUsage(dockerStats.MemoryStats, timestamp),
+		Memory: toRuntimeAPIMemoryUsage(dockerStats.MemoryStats, machineMemory(), timestamp),
 	}
 
 	cstat := ds.containerStatsCache.getStats(containerID)
@@ -71,6 +77,7 @@ func (ds *dockerService) getContainerStats(container *runtimeapi.Container) (*ru
 // reported at all.
 func toRuntimeAPIMemoryUsage(
 	memoryStats dockertypes.MemoryStats,
+	machineMemory uint64,
 	timestamp int64,
 ) *runtimeapi.MemoryUsage {
 	// The working set is the usage that cannot be reclaimed under pressure,
@@ -94,11 +101,14 @@ func toRuntimeAPIMemoryUsage(
 		usage.RssBytes = &runtimeapi.UInt64Value{Value: rss}
 	}
 
-	// Docker reports no limit at all for a container that was not given one,
-	// and there is nothing meaningful to report as available for it. For a
-	// container that has a limit, the available amount is that limit minus the
-	// working set, which is zero once the limit has been exhausted.
-	if memoryStats.Limit > 0 {
+	// Docker reports the host's total memory as the limit of a container that
+	// was never given one, so a limit that reaches the size of the machine is
+	// not a real constraint and nothing meaningful can be reported as
+	// available. For a container that does have a limit, the available amount
+	// is that limit minus the working set, which is zero once the limit has
+	// been exhausted. A machine size of zero means it could not be determined,
+	// in which case no limit can be trusted to be real.
+	if machineMemory > 0 && memoryStats.Limit > 0 && memoryStats.Limit < machineMemory {
 		var available uint64
 		if memoryStats.Limit > workingSet {
 			available = memoryStats.Limit - workingSet
@@ -128,4 +138,38 @@ func firstStat(stats map[string]uint64, keys ...string) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// machineMemory returns the total memory of the host in bytes, read once on
+// first use. The daemon replaces the memory limit of a container that was
+// never given one with this same value, so it is the only way to tell such a
+// container apart from one deliberately limited to the whole machine.
+var machineMemory = sync.OnceValue(readMachineMemory)
+
+// readMachineMemory reads MemTotal out of /proc/meminfo, the same source the
+// daemon uses. It returns zero if the size cannot be determined.
+func readMachineMemory() uint64 {
+	file, err := os.Open("/proc/meminfo")
+	if err != nil {
+		logrus.Errorf("Failed to open /proc/meminfo to read the host memory size: %v", err)
+		return 0
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		// The line reads "MemTotal:       16314072 kB".
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 || fields[0] != "MemTotal:" {
+			continue
+		}
+		kibibytes, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			logrus.Errorf("Failed to parse the host memory size from %q: %v", scanner.Text(), err)
+			return 0
+		}
+		return kibibytes * 1024
+	}
+	logrus.Error("Failed to find MemTotal in /proc/meminfo")
+	return 0
 }
