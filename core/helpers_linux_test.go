@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	dockercontainer "github.com/docker/docker/api/types/container"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/stretchr/testify/assert"
@@ -122,5 +123,58 @@ func TestLoadSeccompLocalhostProfiles(t *testing.T) {
 		for _, opt := range test.expectedOpts {
 			assert.Contains(t, opts, opt, "TestCase[%d]: %s", i, test.msg)
 		}
+	}
+}
+
+func TestToRuntimeAPIContainerResources(t *testing.T) {
+	for _, test := range []struct {
+		msg        string
+		hostConfig *dockercontainer.HostConfig
+		expected   *runtimeapi.ContainerResources
+	}{{
+		msg:        "nil host config",
+		hostConfig: nil,
+		expected:   nil,
+	}, {
+		msg:        "no resources applied",
+		hostConfig: &dockercontainer.HostConfig{},
+		expected:   nil,
+	}, {
+		msg: "cpu shares only, as set for a best-effort container",
+		hostConfig: &dockercontainer.HostConfig{
+			Resources: dockercontainer.Resources{CPUShares: 2},
+		},
+		expected: &runtimeapi.ContainerResources{
+			Linux: &runtimeapi.LinuxContainerResources{CpuShares: 2},
+		},
+	}, {
+		msg: "all resources applied",
+		hostConfig: &dockercontainer.HostConfig{
+			Resources: dockercontainer.Resources{
+				CPUPeriod:  100000,
+				CPUQuota:   50000,
+				CPUShares:  512,
+				Memory:     209715200,
+				MemorySwap: 209715200,
+				CpusetCpus: "0-1",
+				CpusetMems: "0",
+			},
+			OomScoreAdj: 1000,
+		},
+		expected: &runtimeapi.ContainerResources{
+			Linux: &runtimeapi.LinuxContainerResources{
+				CpuPeriod:          100000,
+				CpuQuota:           50000,
+				CpuShares:          512,
+				MemoryLimitInBytes: 209715200,
+				OomScoreAdj:        1000,
+				CpusetCpus:         "0-1",
+				CpusetMems:         "0",
+			},
+		},
+	}} {
+		t.Run(test.msg, func(t *testing.T) {
+			assert.Equal(t, test.expected, toRuntimeAPIContainerResources(test.hostConfig))
+		})
 	}
 }

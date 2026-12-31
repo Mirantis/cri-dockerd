@@ -49,6 +49,35 @@ type kubeDockerClient struct {
 	// between progress updates.
 	imagePullProgressDeadline time.Duration
 	client                    *dockerapi.Client
+
+	// endpoint is kept so that an additional client can be created for
+	// operations that need a newer API version than the one negotiated for
+	// client, see clientForImageMounts.
+	endpoint         string
+	imageMountMu     sync.Mutex
+	imageMountClient *dockerapi.Client
+}
+
+// clientForImageMounts returns a client pinned to an API version that supports
+// image volume mounts. The docker client library vendored here defaults to an
+// older API version, and version negotiation only ever downgrades, so creating
+// a container with image volumes needs a client of its own.
+func (d *kubeDockerClient) clientForImageMounts() (*dockerapi.Client, error) {
+	d.imageMountMu.Lock()
+	defer d.imageMountMu.Unlock()
+	if d.imageMountClient != nil {
+		return d.imageMountClient, nil
+	}
+	client, err := getDockerClientWithVersion(d.endpoint, ImageMountAPIVersion)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"failed to create a docker client for API version %s, which image volumes require: %v",
+			ImageMountAPIVersion,
+			err,
+		)
+	}
+	d.imageMountClient = client
+	return client, nil
 }
 
 // Make sure that kubeDockerClient implemented the DockerClientInterface.
@@ -77,6 +106,7 @@ const (
 // defaultTimeout will be applied.
 func newKubeDockerClient(
 	dockerClient *dockerapi.Client,
+	dockerEndpoint string,
 	requestTimeout, imagePullProgressDeadline time.Duration,
 ) DockerClientInterface {
 	if requestTimeout == 0 {
@@ -85,6 +115,7 @@ func newKubeDockerClient(
 
 	k := &kubeDockerClient{
 		client:                    dockerClient,
+		endpoint:                  dockerEndpoint,
 		timeout:                   requestTimeout,
 		imagePullProgressDeadline: imagePullProgressDeadline,
 	}
@@ -149,7 +180,14 @@ func (d *kubeDockerClient) CreateContainer(
 	if opts.HostConfig != nil && opts.HostConfig.ShmSize <= 0 {
 		opts.HostConfig.ShmSize = defaultShmSize
 	}
-	createResp, err := d.client.ContainerCreate(
+	client := d.client
+	if opts.HostConfig != nil && HasImageMounts(opts.HostConfig.Mounts) {
+		var err error
+		if client, err = d.clientForImageMounts(); err != nil {
+			return nil, err
+		}
+	}
+	createResp, err := client.ContainerCreate(
 		ctx,
 		opts.Config,
 		opts.HostConfig,

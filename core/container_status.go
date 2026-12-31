@@ -73,13 +73,23 @@ func (ds *dockerService) ContainerStatus(
 		case dockermounttypes.PropagationRSlave:
 			propagation = v1.MountPropagation_PROPAGATION_HOST_TO_CONTAINER
 		}
-		mounts = append(mounts, &v1.Mount{
-			HostPath:      m.Source,
+		mount := &v1.Mount{
 			ContainerPath: m.Destination,
 			Readonly:      readonly,
 			// Note: Can't set SeLinuxRelabel
 			Propagation: propagation,
-		})
+		}
+		if m.Type == libdocker.MountTypeImage {
+			// For an image volume the daemon keeps the image reference in Name
+			// and puts the path of the layer it mounted in Source. Reporting
+			// that path would both leak an internal detail and break the CRI
+			// contract, which requires the host path to be empty whenever an
+			// image is set.
+			mount.Image = &v1.ImageSpec{Image: m.Name}
+		} else {
+			mount.HostPath = m.Source
+		}
+		mounts = append(mounts, mount)
 	}
 	// Interpret container states.
 	var state v1.ContainerState
@@ -148,6 +158,7 @@ func (ds *dockerService) ContainerStatus(
 		Labels:      labels,
 		Annotations: annotations,
 		LogPath:     r.Config.Labels[containerLogPathLabelKey],
+		Resources:   toRuntimeAPIContainerResources(r.HostConfig),
 	}
 	res := v1.ContainerStatusResponse{Status: status}
 	if req.GetVerbose() {

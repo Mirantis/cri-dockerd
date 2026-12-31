@@ -10,7 +10,7 @@ require (
 	github.com/coreos/go-systemd/v22 v22.5.0
 	github.com/davecgh/go-spew v1.1.1
 	github.com/distribution/reference v0.6.0
-	github.com/docker/docker v25.0.8+incompatible
+	github.com/docker/docker v25.0.14+incompatible
 	github.com/docker/go-connections v0.5.0
 	github.com/emicklei/go-restful v2.16.0+incompatible
 	github.com/golang/mock v1.6.0
@@ -31,7 +31,7 @@ require (
 	k8s.io/client-go v0.29.15
 	k8s.io/component-base v0.29.15
 	k8s.io/component-helpers v0.29.15
-	k8s.io/cri-api v0.29.15
+	k8s.io/cri-api v0.33.5
 	k8s.io/kubelet v0.0.0
 	k8s.io/kubernetes v1.29.15
 	k8s.io/utils v0.0.0-20230726121419-3b25d923346b
@@ -159,7 +159,7 @@ replace (
 	k8s.io/cloud-provider => k8s.io/cloud-provider v0.29.15
 	k8s.io/component-base => k8s.io/component-base v0.29.15
 	k8s.io/component-helpers => k8s.io/component-helpers v0.29.15
-	k8s.io/cri-api => k8s.io/cri-api v0.30.1
+	k8s.io/cri-api => k8s.io/cri-api v0.33.5
 	k8s.io/csi-translation-lib => k8s.io/csi-translation-lib v0.29.15
 	k8s.io/kubelet => k8s.io/kubelet v0.29.15
 	k8s.io/kubernetes => k8s.io/kubernetes v1.29.15

@@ -25,6 +25,7 @@ import (
 	"github.com/Mirantis/cri-dockerd/libdocker"
 	"github.com/blang/semver"
 	dockertypes "github.com/docker/docker/api/types"
+	dockercontainer "github.com/docker/docker/api/types/container"
 	"github.com/sirupsen/logrus"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
@@ -53,6 +54,13 @@ func (ds *dockerService) updateCreateConfig(
 	sandboxConfig *runtimeapi.PodSandboxConfig,
 	podSandboxID string, securityOptSep rune, apiVersion *semver.Version) error {
 	logrus.Info("updateCreateConfig is unsupported in this build")
+	return nil
+}
+
+// toRuntimeAPIContainerResources is a no-op on unsupported platforms.
+func toRuntimeAPIContainerResources(
+	hostConfig *dockercontainer.HostConfig,
+) *runtimeapi.ContainerResources {
 	return nil
 }
 
